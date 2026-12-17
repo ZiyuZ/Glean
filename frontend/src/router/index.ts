@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
+import { useSystemStore } from '@/stores/system'
 import Bookshelf from '@/views/Bookshelf.vue'
 import Discovery from '@/views/Discovery.vue'
 import Library from '@/views/Library.vue'
@@ -45,15 +46,24 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
+  const systemStore = useSystemStore()
 
   // 确保 Auth 状态已初始化
   if (!authStore.isInitialized) {
     await authStore.init()
   }
 
-  // 如果需要验证且未登录
-  if (to.name !== 'login' && authStore.isAuthEnabled && !authStore.isAuthenticated) {
-    return { name: 'login', query: { redirect: to.fullPath } }
+  // 如果需要验证且未登录（离线已解锁时允许放行到书架和阅读器）
+  if (
+    to.name !== 'login' &&
+    authStore.isAuthEnabled &&
+    !authStore.isAuthenticated &&
+    !systemStore.isOfflineUnlocked
+  ) {
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath },
+    }
   }
 
   // 如果已登录但访问登录页

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { clearOfflinePasswordHash, saveOfflinePasswordHash } from '@/utils/offlineAuth'
 import { login as apiLogin, checkAuthStatus } from '../api/system'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -10,8 +11,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   // 初始化：检查后端是否开启了验证
   async function init() {
-    if (isInitialized.value)
-      return
+    if (isInitialized.value) return
 
     try {
       const status = await checkAuthStatus()
@@ -23,8 +23,7 @@ export const useAuthStore = defineStore('auth', () => {
         isAuthenticated.value = true
       }
       isInitialized.value = true
-    }
-    catch (e) {
+    } catch (e) {
       console.error('Failed to check auth status', e)
       // 离线模式下，尝试读取本地缓存的配置
       const cachedAuth = localStorage.getItem('auth_required')
@@ -40,15 +39,15 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const res = await apiLogin(password)
       if (res.access_token) {
-        // 如果是真实 Token，存入本地
+        // 如果是真实 Token，存入本地，并保存密码哈希用于离线模式本地验密
         if (res.access_token !== 'no-auth-needed') {
           localStorage.setItem('access_token', res.access_token)
+          await saveOfflinePasswordHash(password)
         }
         isAuthenticated.value = true
         return true
       }
-    }
-    catch {
+    } catch {
       // 登录失败
     }
     return false
@@ -57,6 +56,7 @@ export const useAuthStore = defineStore('auth', () => {
   // 登出
   function logout() {
     localStorage.removeItem('access_token')
+    clearOfflinePasswordHash()
     isAuthenticated.value = false
     // 路由跳转交由调用者处处理，避免 store 与 router 循环依赖
   }
