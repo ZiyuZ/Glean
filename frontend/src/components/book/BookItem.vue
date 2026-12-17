@@ -34,28 +34,6 @@ const emit = defineEmits<{
   delete: [book: Book]
 }>()
 
-const spinePalettes = [
-  'bg-stone-100 text-stone-700 border-stone-200 dark:bg-stone-900 dark:text-stone-300 dark:border-stone-800',
-  'bg-amber-50 text-amber-800 border-amber-200/70 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60',
-  'bg-emerald-50 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900/60',
-  'bg-sky-50 text-sky-700 border-sky-200/70 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-900/60',
-  'bg-violet-50 text-violet-700 border-violet-200/70 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-900/60',
-  'bg-rose-50 text-rose-700 border-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-900/60',
-]
-
-const monogram = computed(() => {
-  const title = props.book.title.trim()
-  return title ? title[0] : '书'
-})
-
-const spineColorClass = computed(() => {
-  let hash = 0
-  for (let i = 0; i < props.book.title.length; i++) {
-    hash = (hash * 31 + props.book.title.charCodeAt(i)) >>> 0
-  }
-  return spinePalettes[hash % spinePalettes.length]
-})
-
 const cachedCount = computed(() => props.cachedMeta?.cachedChapterIndices.length ?? 0)
 
 const progressPercent = computed(() => {
@@ -76,15 +54,7 @@ const progressPercent = computed(() => {
       @click="emit('open', book)"
     />
 
-    <div class="relative flex items-center gap-3.5 z-10 pointer-events-none">
-      <!-- Minimalist Book Spine / Monogram -->
-      <div
-        class="w-10 h-12 rounded-xl border flex items-center justify-center font-serif font-semibold text-base shrink-0 select-none"
-        :class="spineColorClass"
-      >
-        {{ monogram }}
-      </div>
-
+    <div class="relative flex items-center gap-3 z-10 pointer-events-none">
       <!-- Book Meta -->
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-1.5">
