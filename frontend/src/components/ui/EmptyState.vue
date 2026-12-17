@@ -10,7 +10,10 @@ defineProps<{
 
 <template>
   <div class="flex flex-col items-center justify-center py-12 px-4 text-center">
-    <div v-if="icon" class="mb-4 p-4 rounded-full bg-gray-50 dark:bg-gray-800/50 text-gray-400 dark:text-gray-500 ring-1 ring-gray-100 dark:ring-gray-800">
+    <div
+      v-if="icon"
+      class="mb-4 p-4 rounded-full bg-gray-50 dark:bg-gray-800/50 text-gray-400 dark:text-gray-500 ring-1 ring-gray-100 dark:ring-gray-800"
+    >
       <component :is="icon" class="w-10 h-10" />
     </div>
     <h3 class="text-lg font-semibold text-gray-900 dark:text-white">

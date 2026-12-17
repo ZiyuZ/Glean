@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import Button from '@/components/ui/Button.vue'
+import Input from '@/components/ui/Input.vue'
 
 defineProps<{
   title?: string
@@ -8,20 +10,18 @@ defineProps<{
   actionIcon?: Component
   actionLoading?: boolean
   actionTitle?: string
-  // Search props
   searchModelValue?: string
   searchPlaceholder?: string
   showSearch?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'action'): void
-  (e: 'update:searchModelValue', value: string): void
-  (e: 'searchInput'): void
+  action: []
+  'update:searchModelValue': [value: string]
+  searchInput: []
 }>()
 
-function onInput(e: Event) {
-  const value = (e.target as HTMLInputElement).value
+function onSearchUpdate(value: string) {
   emit('update:searchModelValue', value)
   emit('searchInput')
 }
@@ -34,19 +34,19 @@ function clearSearch() {
 
 <template>
   <header
-    class="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-gray-200 dark:bg-gray-900/95 dark:border-gray-800 transition-colors duration-300 pt-[env(safe-area-inset-top)]"
+    class="sticky top-0 z-40 bg-card/85 backdrop-blur-md border-b border-border transition-colors duration-200 pt-[env(safe-area-inset-top)]"
   >
-    <div class="px-4 py-3">
+    <div class="max-w-5xl mx-auto px-4 py-3">
       <div class="flex items-center justify-between">
         <!-- Left: Title & Subtitle -->
         <div>
           <slot name="title">
-            <h1 v-if="title" class="text-2xl font-bold text-gray-900 dark:text-white">
+            <h1 v-if="title" class="text-xl font-bold tracking-tight text-foreground">
               {{ title }}
             </h1>
           </slot>
           <slot name="subtitle">
-            <p v-if="subtitle" class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            <p v-if="subtitle" class="text-xs text-muted-foreground mt-0.5">
               {{ subtitle }}
             </p>
           </slot>
@@ -55,45 +55,45 @@ function clearSearch() {
         <!-- Right: Actions -->
         <div class="flex items-center gap-2">
           <slot name="actions">
-            <button
+            <Button
               v-if="actionIcon"
+              variant="ghost"
+              size="icon"
               :disabled="actionLoading"
               :title="actionTitle"
-              class="p-1 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-200 dark:active:bg-gray-700 active:scale-95 text-gray-600 dark:text-gray-400 disabled:opacity-50 transition-all"
               @click="$emit('action')"
             >
               <component
                 :is="actionIcon"
-                class="w-6 h-6"
+                class="w-5 h-5 text-muted-foreground"
                 :class="{ 'animate-spin': actionLoading }"
               />
-            </button>
+            </Button>
           </slot>
         </div>
       </div>
 
       <!-- Search Bar Integrated -->
       <div v-if="showSearch" class="mt-3 relative">
-        <input
-          :value="searchModelValue"
-          type="text"
+        <Input
+          :model-value="searchModelValue"
           :placeholder="searchPlaceholder || '搜索...'"
-          class="w-full pl-10 pr-10 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all"
-          @input="onInput"
-        >
-        <div class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-          <MagnifyingGlassIcon class="w-5 h-5" />
+          class="pl-9 pr-9 bg-muted/60 border-transparent focus-visible:bg-card focus-visible:border-input"
+          @update:model-value="onSearchUpdate"
+        />
+        <div class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+          <MagnifyingGlassIcon class="w-4 h-4" />
         </div>
         <button
           v-if="searchModelValue"
-          class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+          class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
           @click="clearSearch"
         >
-          <XMarkIcon class="w-5 h-5" />
+          <XMarkIcon class="w-4 h-4" />
         </button>
       </div>
 
-      <!-- Bottom: Extended content (Filters, etc) -->
+      <!-- Bottom: Extended content -->
       <div v-if="$slots.bottom" class="mt-3">
         <slot name="bottom" />
       </div>
