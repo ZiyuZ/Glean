@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { Dialog, DialogPanel, TransitionChild, TransitionRoot } from '@headlessui/vue'
-import { ArrowLeftIcon, ChevronDoubleLeftIcon, ChevronDoubleRightIcon, ChevronLeftIcon, ChevronRightIcon, Cog6ToothIcon, ListBulletIcon } from '@heroicons/vue/24/outline'
+import {
+  ArrowDownTrayIcon,
+  ArrowLeftIcon,
+  ChevronDoubleDownIcon,
+  ChevronDoubleLeftIcon,
+  ChevronDoubleRightIcon,
+  ChevronDoubleUpIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Cog6ToothIcon,
+  ListBulletIcon,
+} from '@heroicons/vue/24/outline'
 import { useHead } from '@unhead/vue'
 import { useDebounceFn } from '@vueuse/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -8,23 +18,55 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import ReaderSettings from '@/components/reader/ReaderSettings.vue'
 import ReaderTOC from '@/components/reader/ReaderTOC.vue'
-import { useReaderConfig } from '@/composables/useReader'
+import BottomSheet from '@/components/ui/BottomSheet.vue'
+import Button from '@/components/ui/Button.vue'
+import Slider from '@/components/ui/Slider.vue'
+import { getReaderFontCss, useReaderConfig } from '@/composables/useReader'
 import { useReaderStore } from '@/stores/reader'
+import { useSystemStore } from '@/stores/system'
 
 const route = useRoute()
 const router = useRouter()
 const readerStore = useReaderStore()
-const { fontSize, lineHeight, theme, brightness, paddingX, paddingY, margin, enableAnimation } = useReaderConfig()
+const systemStore = useSystemStore()
+const {
+  fontSize,
+  fontFamily,
+  lineHeight,
+  theme,
+  brightness,
+  paddingX,
+  paddingY,
+  margin,
+  enableAnimation,
+  resetConfig,
+} = useReaderConfig()
 
 // --- State ---
-// contentRef holds the text container
 const contentRef = ref<HTMLElement | null>(null)
+const tocRef = ref<InstanceType<typeof ReaderTOC> | null>(null)
 const currentPage = ref(0)
 const totalPages = ref(1)
 const isMenuOpen = ref(false)
 const showTOC = ref(false)
 const showSettings = ref(false)
-const isDragging = ref(false)
+const isSliderDragging = ref(false)
+
+// --- Swipe Gesture State ---
+const isSwipeDragging = ref(false)
+const swipeOffset = ref(0)
+const isSuppressingTransition = ref(false)
+const chapterEnterOffset = ref(0)
+let touchStartX = 0
+let touchStartY = 0
+let touchStartTime = 0
+let rawDeltaX = 0
+let swipeLock: 'none' | 'horizontal' | 'vertical' = 'none'
+let suppressNextClick = false
+let suppressClickTimer: number | null = null
+
+const isDragging = computed(() => isSliderDragging.value || isSwipeDragging.value)
+const isOffline = computed(() => !systemStore.isServerReachable || systemStore.isOfflineMode)
 
 // --- Theme & Styles ---
 const themeColors = computed(() => {
@@ -44,13 +86,9 @@ useHead({
       name: 'theme-color',
       content: computed(() => {
         if (isMenuOpen.value) {
-          // When menu is open, status bar matches the header color
-          // We assume dark/night themes use dark header, others use white
-          if (theme.value === 'dark' || theme.value === 'night')
-            return '#111827' // gray-900
+          if (theme.value === 'dark' || theme.value === 'night') return '#111827'
           return '#ffffff'
         }
-        // When menu is closed, status bar matches the paper color (immersive)
         return themeColors.value.bg
       }),
     },
@@ -60,63 +98,66 @@ useHead({
 const containerStyle = computed(() => ({
   backgroundColor: themeColors.value.bg,
   color: themeColors.value.text,
-  filter: `brightness(${brightness.value}%)`,
 }))
+
+// 使用纯黑遮罩调暗替代 filter: brightness()，避免移动端合成性能损耗
+const brightnessOverlayOpacity = computed(() => {
+  const clamped = Math.min(100, Math.max(10, brightness.value))
+  return ((100 - clamped) / 100) * 0.75
+})
+
+// 阅读进度百分比（按全书章节 + 当前章内页码估算）
+const bookProgressPercent = computed(() => {
+  const totalChapters = readerStore.chapters.length
+  const chIdx = readerStore.currentChapterIndex
+  if (!totalChapters || chIdx === null) return 0
+  const pageRatio = totalPages.value > 0 ? (currentPage.value + 1) / totalPages.value : 0
+  const pct = ((chIdx + pageRatio) / totalChapters) * 100
+  return Math.min(100, Math.max(0, Math.round(pct * 10) / 10))
+})
 
 // Styles for the paging content
-// Dynamic styles only
-const contentTextStyle = computed(() => ({
-  fontSize: `${fontSize.value}px`,
-  lineHeight: lineHeight.value,
-  // Fix for drift:
-  // 1. Container width is 100vw
-  // 2. We want content to have horizontal padding X
-  // 3. Stride must be exactly 100vw to match translation
-  // Solution:
-  // - Column Gap = 2 * paddingX
-  // - Padding Left = paddingX
-  // - Padding Right = paddingX
-  // Result: Visible Width = 100vw - 2*X.
-  // Next column starts at: X (start) + (100vw - 2X) (width) + 2X (gap) = 100vw + X.
-  // Relative to next page viewport (0), it starts at X.
-  // This maintains perfect alignment.
-  columnGap: `${paddingX.value * 2}px`,
-  // Use calc to combine user preference with safe area
-  paddingTop: `calc(${paddingY.value}px + env(safe-area-inset-top))`,
-  paddingBottom: `calc(${paddingY.value}px + env(safe-area-inset-bottom))`,
-  paddingLeft: `${paddingX.value}px`,
-  paddingRight: `${paddingX.value}px`,
-
-  // Transformation for Paging
-  transform: `translateX(-${currentPage.value * 100}vw)`,
-  transition: (enableAnimation.value && !isDragging.value) ? 'transform 0.3s ease-out' : 'none',
-}))
+const contentTextStyle = computed(() => {
+  const extraOffset = swipeOffset.value + chapterEnterOffset.value
+  return {
+    fontSize: `${fontSize.value}px`,
+    fontFamily: getReaderFontCss(fontFamily.value),
+    lineHeight: lineHeight.value,
+    columnGap: `${paddingX.value * 2}px`,
+    paddingTop: `calc(${paddingY.value}px + env(safe-area-inset-top) + 26px)`,
+    paddingBottom: `calc(${paddingY.value}px + env(safe-area-inset-bottom) + 28px)`,
+    paddingLeft: `${paddingX.value}px`,
+    paddingRight: `${paddingX.value}px`,
+    transform:
+      extraOffset !== 0
+        ? `translateX(calc(-${currentPage.value * 100}vw + ${extraOffset}px))`
+        : `translateX(-${currentPage.value * 100}vw)`,
+    transition:
+      enableAnimation.value && !isDragging.value && !isSuppressingTransition.value
+        ? 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none',
+    willChange: isSwipeDragging.value || chapterEnterOffset.value !== 0 ? 'transform' : 'auto',
+  }
+})
 
 // --- Content Processing ---
 const paragraphs = computed(() => {
-  if (!readerStore.currentContent)
-    return []
+  if (!readerStore.currentContent) return []
   return readerStore.currentContent
     .split('\n')
-    .filter(line => line.trim().length > 0)
-    .map(line => line.trim())
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.trim())
 })
 
 // --- Core Logic: Rendering ---
 async function updateMetrics() {
   await nextTick()
-  if (!contentRef.value)
-    return
+  if (!contentRef.value) return
 
-  // In column layout, scrollWidth is the total width of all columns
   const fullWidth = contentRef.value.scrollWidth
   const viewWidth = window.innerWidth
-
-  // Calculate total pages
-  // Math.ceil is safe. sometimes scrollWidth is 1-2px off due to subpixel rendering, typically handled by floor or slight tolerance, but ceil is standard for columns.
   totalPages.value = Math.max(1, Math.ceil(fullWidth / viewWidth))
 
-  // Clamp current page
   if (currentPage.value >= totalPages.value) {
     currentPage.value = totalPages.value - 1
   }
@@ -126,13 +167,10 @@ async function updateMetrics() {
 function nextPage() {
   if (currentPage.value < totalPages.value - 1) {
     currentPage.value++
-  }
-  else if (readerStore.hasNextChapter) {
-    loadChapter(readerStore.currentChapterIndex! + 1)
-  }
-  else {
-    // Reached the very end of the book
-    finishBook()
+  } else if (readerStore.hasNextChapter) {
+    void loadChapter(readerStore.currentChapterIndex! + 1, 'start', 'next')
+  } else {
+    void finishBook()
   }
 }
 
@@ -144,8 +182,7 @@ async function finishBook() {
       toast.success('恭喜，您已读完本书！', {
         description: readerStore.currentBook.title,
       })
-    }
-    catch (e) {
+    } catch (e) {
       console.error(e)
     }
   }
@@ -154,37 +191,52 @@ async function finishBook() {
 function prevPage() {
   if (currentPage.value > 0) {
     currentPage.value--
-  }
-  else if (readerStore.hasPreviousChapter) {
-    loadChapter(readerStore.currentChapterIndex! - 1, 'end')
+  } else if (readerStore.hasPreviousChapter) {
+    void loadChapter(readerStore.currentChapterIndex! - 1, 'end', 'prev')
   }
 }
 
 function prevChapter() {
   if (readerStore.hasPreviousChapter) {
-    loadChapter(readerStore.currentChapterIndex! - 1, 'start')
+    void loadChapter(readerStore.currentChapterIndex! - 1, 'start', 'prev')
   }
 }
 
 function nextChapter() {
   if (readerStore.hasNextChapter) {
-    loadChapter(readerStore.currentChapterIndex! + 1, 'start')
+    void loadChapter(readerStore.currentChapterIndex! + 1, 'start', 'next')
   }
 }
 
-async function loadChapter(index: number, position: 'start' | 'end' = 'start') {
-  if (!readerStore.currentBook)
-    return
+async function loadChapter(
+  index: number,
+  position: 'start' | 'end' = 'start',
+  direction: 'next' | 'prev' | 'none' = 'none',
+) {
+  if (!readerStore.currentBook) return
 
   await saveProgress()
-  await readerStore.loadChapter(index)
-  await updateMetrics()
+  const ok = await readerStore.loadChapter(index)
+  if (!ok) return
 
-  if (position === 'start') {
-    currentPage.value = 0
-  }
-  else {
-    currentPage.value = Math.max(0, totalPages.value - 1)
+  // 切章时先关闭过渡动画，避免从旧页码直接反向滑回新页码
+  isSuppressingTransition.value = true
+  await updateMetrics()
+  currentPage.value = position === 'start' ? 0 : Math.max(0, totalPages.value - 1)
+
+  if (enableAnimation.value && direction !== 'none') {
+    // 将新章节放到同方向的屏幕外一页，再平滑滑入，保持翻页方向一致
+    chapterEnterOffset.value = direction === 'next' ? window.innerWidth : -window.innerWidth
+    await nextTick()
+    // 强制触发一次回流，确保起始位置生效
+    void contentRef.value?.offsetWidth
+    isSuppressingTransition.value = false
+    chapterEnterOffset.value = 0
+  } else {
+    chapterEnterOffset.value = 0
+    await nextTick()
+    void contentRef.value?.offsetWidth
+    isSuppressingTransition.value = false
   }
 }
 
@@ -198,20 +250,17 @@ async function init() {
     await readerStore.loadBook(bookId)
     await updateMetrics()
 
-    // Restore page progress
     if (readerStore.currentBook?.chapter_offset && readerStore.currentContent) {
       const contentLength = readerStore.currentContent.length
       if (contentLength > 0) {
-        // Calculate progress ratio from offset
         const progress = readerStore.currentBook.chapter_offset / contentLength
-        // Map to page number
         const page = Math.round(progress * totalPages.value)
         currentPage.value = Math.min(Math.max(0, page), totalPages.value - 1)
       }
     }
-  }
-  catch (e) {
+  } catch (e) {
     console.error(e)
+    router.push('/')
   }
 }
 
@@ -221,11 +270,8 @@ async function saveProgress() {
     if (readerStore.currentContent) {
       const contentLength = readerStore.currentContent.length
       if (totalPages.value <= 1 || currentPage.value === totalPages.value - 1) {
-        // If it's the last page, use the full length
         offset = contentLength
-      }
-      else {
-        // Estimate char offset based on current page
+      } else {
         const progress = currentPage.value / totalPages.value
         offset = Math.floor(progress * contentLength)
       }
@@ -237,7 +283,7 @@ async function saveProgress() {
 
 // Auto-save progress with debounce
 const debouncedSave = useDebounceFn(() => {
-  saveProgress()
+  void saveProgress()
 }, 2000)
 
 watch(currentPage, () => {
@@ -246,212 +292,457 @@ watch(currentPage, () => {
 
 // --- Interaction: 3x3 Grid ---
 function handleGridClick(index: number) {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
+
   // 1 2 3    ↑ ↑ ↓
   // 4 5 6 => ↓ ○ ↓
   // 7 8 9    ↓ ↓ ↓
-
-  // Center: 5 -> Menu
   if (index === 5) {
     isMenuOpen.value = !isMenuOpen.value
     return
   }
 
-  // Left: 1, 2 -> Prev
   if (index === 1 || index === 2) {
     prevPage()
     return
   }
 
-  // Right (the rest): 3, 4, 6, 7, 8, 9 -> Next
   nextPage()
+}
+
+// --- Interaction: Finger-Following Swipe ---
+function onTouchStart(e: TouchEvent) {
+  if (e.touches.length !== 1) return
+  const touch = e.touches[0]
+  if (!touch) return
+
+  // 避让 iOS 屏幕最左边缘的系统返回手势区域
+  if (touch.clientX < 14) return
+
+  touchStartX = touch.clientX
+  touchStartY = touch.clientY
+  touchStartTime = Date.now()
+  rawDeltaX = 0
+  swipeLock = 'none'
+  swipeOffset.value = 0
+  isSwipeDragging.value = false
+}
+
+function onTouchMove(e: TouchEvent) {
+  if (e.touches.length !== 1 || touchStartTime === 0) return
+  const touch = e.touches[0]
+  if (!touch) return
+
+  const dx = touch.clientX - touchStartX
+  const dy = touch.clientY - touchStartY
+
+  if (swipeLock === 'none') {
+    if (Math.hypot(dx, dy) < 8) return
+    if (Math.abs(dx) > Math.abs(dy)) {
+      swipeLock = 'horizontal'
+      isSwipeDragging.value = true
+    } else {
+      swipeLock = 'vertical'
+      return
+    }
+  }
+
+  if (swipeLock !== 'horizontal') return
+
+  e.preventDefault()
+  rawDeltaX = dx
+
+  const atFirstPage = currentPage.value === 0
+  const atLastPage = currentPage.value >= totalPages.value - 1
+  const pullingPastEdge = (dx > 0 && atFirstPage) || (dx < 0 && atLastPage)
+  const viewWidth = window.innerWidth
+
+  if (pullingPastEdge) {
+    // 章节首尾页增加阻尼感
+    swipeOffset.value = Math.sign(dx) * Math.min(viewWidth * 0.35, Math.abs(dx) * 0.35)
+  } else {
+    swipeOffset.value = Math.max(-viewWidth, Math.min(viewWidth, dx))
+  }
+}
+
+function finishSwipe(cancelled = false) {
+  if (swipeLock === 'horizontal') {
+    const elapsed = Math.max(1, Date.now() - touchStartTime)
+    const velocity = rawDeltaX / elapsed // px / ms
+    const viewWidth = window.innerWidth
+    const distanceThreshold = viewWidth * 0.22
+    const shouldTurn =
+      !cancelled &&
+      (Math.abs(rawDeltaX) > distanceThreshold || (Math.abs(rawDeltaX) > 30 && Math.abs(velocity) > 0.35))
+
+    isSwipeDragging.value = false
+    swipeOffset.value = 0
+
+    // 阻止 touchend 后的合成 click 触发 3x3 网格
+    suppressNextClick = true
+    if (suppressClickTimer !== null) window.clearTimeout(suppressClickTimer)
+    suppressClickTimer = window.setTimeout(() => {
+      suppressNextClick = false
+      suppressClickTimer = null
+    }, 320)
+
+    if (shouldTurn) {
+      if (rawDeltaX > 0) {
+        prevPage()
+      } else {
+        nextPage()
+      }
+    }
+  }
+
+  touchStartTime = 0
+  rawDeltaX = 0
+  swipeLock = 'none'
+  isSwipeDragging.value = false
+  swipeOffset.value = 0
+}
+
+// --- Interaction: Keyboard Paging ---
+function onKeyDown(e: KeyboardEvent) {
+  const target = e.target as HTMLElement | null
+  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+
+  if (e.key === 'Escape') {
+    if (showTOC.value || showSettings.value || isMenuOpen.value) {
+      showTOC.value = false
+      showSettings.value = false
+      isMenuOpen.value = false
+    }
+    return
+  }
+
+  if (showTOC.value || showSettings.value) return
+
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
+    e.preventDefault()
+    nextPage()
+  } else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) {
+    e.preventDefault()
+    prevPage()
+  }
+}
+
+function handleManualCache() {
+  void readerStore.cacheUpcomingChapters(30, false)
 }
 
 // --- Lifecycle ---
 onMounted(() => {
-  init()
+  void init()
   window.addEventListener('resize', updateMetrics)
+  window.addEventListener('keydown', onKeyDown)
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    void document.fonts.ready.then(() => {
+      void updateMetrics()
+    })
+  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', updateMetrics)
-  saveProgress()
+  window.removeEventListener('keydown', onKeyDown)
+  if (suppressClickTimer !== null) {
+    window.clearTimeout(suppressClickTimer)
+  }
+  void saveProgress()
   readerStore.reset()
 })
 
-watch([fontSize, lineHeight, paddingX, paddingY, margin], updateMetrics)
+watch([fontSize, fontFamily, lineHeight, paddingX, paddingY, margin], updateMetrics)
 </script>
 
 <template>
-  <div class="reader-app relative w-full h-screen overflow-hidden select-none transition-colors duration-300"
-    :style="containerStyle">
-    <!-- 3x3 Interaction Grid Overlay -->
-    <div v-if="!isMenuOpen && !showSettings && !showTOC" class="absolute inset-0 z-40 grid grid-cols-3 grid-rows-3">
+  <div
+    class="reader-app relative w-full h-full overflow-hidden select-none transition-colors duration-300"
+    :style="containerStyle"
+  >
+    <!-- 3x3 Interaction Grid Overlay + Finger-Following Swipe Layer -->
+    <div
+      v-if="!isMenuOpen && !showSettings && !showTOC"
+      class="absolute inset-0 z-40 grid grid-cols-3 grid-rows-3 touch-pan-y"
+      @touchstart.passive="onTouchStart"
+      @touchmove="onTouchMove"
+      @touchend="finishSwipe(false)"
+      @touchcancel="finishSwipe(true)"
+    >
       <div v-for="i in 9" :key="i" class="cursor-pointer" @click.stop="handleGridClick(i)" />
     </div>
 
     <!-- Mask to close menu when clicking outside (if menu is open) -->
-    <div v-else class="absolute inset-0 z-40" @click="isMenuOpen = false; showSettings = false; showTOC = false" />
+    <div
+      v-else
+      class="absolute inset-0 z-40"
+      @click="
+        isMenuOpen = false;
+        showSettings = false;
+        showTOC = false
+      "
+    />
+
+    <!-- Subtle Persistent HUD: Top Chapter Title -->
+    <div
+      class="pointer-events-none absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+6px)] pb-1 text-xs opacity-60"
+    >
+      <span class="truncate">{{ readerStore.currentChapter?.title || readerStore.currentBook?.title }}</span>
+    </div>
+
+    <!-- Subtle Persistent HUD: Bottom Progress & Page Number -->
+    <div
+      class="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex items-center justify-between px-4 pt-1 pb-[calc(env(safe-area-inset-bottom)+8px)] text-xs tabular-nums opacity-60"
+    >
+      <div class="flex items-center gap-2">
+        <span>{{ bookProgressPercent }}%</span>
+        <span
+          v-if="isOffline"
+          class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 font-medium text-[11px]"
+        >
+          离线
+        </span>
+      </div>
+      <span>{{ currentPage + 1 }} / {{ totalPages }}</span>
+    </div>
 
     <!-- Header -->
-    <transition enter-active-class="transition duration-300 ease-out" enter-from-class="-translate-y-full opacity-0"
-      enter-to-class="translate-y-0 opacity-100" leave-active-class="transition duration-200 ease-in"
-      leave-from-class="translate-y-0 opacity-100" leave-to-class="-translate-y-full opacity-0">
-      <div v-if="isMenuOpen"
-        class="absolute top-0 left-0 w-full z-50 bg-white/95 dark:bg-gray-900/95 backdrop-blur shadow-sm pt-[env(safe-area-inset-top)]"
-        @click.stop>
-        <div class="p-3 flex justify-between items-center h-14">
-          <div class="flex items-center gap-3 text-gray-700 dark:text-gray-200 overflow-hidden">
-            <button
-              class="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 dark:active:bg-white/20 active:scale-95 transition-all"
-              @click="router.back()">
-              <ArrowLeftIcon class="w-6 h-6" />
-            </button>
-            <span class="font-medium truncate flex-1">{{ readerStore.currentBook?.title }}</span>
+    <transition
+      enter-active-class="transition duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      enter-from-class="-translate-y-full opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-180 ease-in"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="-translate-y-full opacity-0"
+    >
+      <div
+        v-if="isMenuOpen"
+        class="absolute top-0 left-0 w-full z-50 bg-card/95 backdrop-blur-md shadow-xs border-b border-border pt-[env(safe-area-inset-top)]"
+        @click.stop
+      >
+        <div class="px-3 flex justify-between items-center h-14">
+          <div class="flex items-center gap-2 text-foreground overflow-hidden">
+            <Button variant="ghost" size="icon" @click="router.back()">
+              <ArrowLeftIcon class="w-5 h-5" />
+            </Button>
+            <div class="min-w-0">
+              <p class="font-medium text-sm truncate">
+                {{ readerStore.currentBook?.title }}
+              </p>
+              <p class="text-[11px] text-muted-foreground tabular-nums">
+                已离线缓存 {{ readerStore.cachedChapterIndices.size }} / {{ readerStore.chapters.length }} 章
+              </p>
+            </div>
           </div>
-          <div class="flex gap-1 flex-shrink-0">
-            <button
-              class="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 dark:active:bg-white/20 active:scale-95 transition-all"
-              @click="showTOC = true; isMenuOpen = false">
-              <ListBulletIcon class="w-6 h-6" />
-            </button>
-            <button
-              class="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:bg-black/10 dark:active:bg-white/20 active:scale-95 transition-all"
-              @click="showSettings = true; isMenuOpen = false">
-              <Cog6ToothIcon class="w-6 h-6" />
-            </button>
+          <div class="flex gap-1 flex-shrink-0 text-foreground">
+            <Button
+              v-if="!isOffline"
+              variant="ghost"
+              size="icon"
+              :disabled="readerStore.isCachingChapters"
+              title="缓存后续 30 章"
+              @click="handleManualCache"
+            >
+              <ArrowDownTrayIcon
+                class="w-5 h-5"
+                :class="{ 'animate-pulse text-emerald-500': readerStore.isCachingChapters }"
+              />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="目录"
+              @click="
+                showTOC = true;
+                isMenuOpen = false
+              "
+            >
+              <ListBulletIcon class="w-5 h-5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="阅读设置"
+              @click="
+                showSettings = true;
+                isMenuOpen = false
+              "
+            >
+              <Cog6ToothIcon class="w-5 h-5" />
+            </Button>
           </div>
         </div>
       </div>
     </transition>
 
     <!-- Footer -->
-    <transition enter-active-class="transition duration-300 ease-out" enter-from-class="translate-y-full opacity-0"
-      enter-to-class="translate-y-0 opacity-100" leave-active-class="transition duration-200 ease-in"
-      leave-from-class="translate-y-0 opacity-100" leave-to-class="translate-y-full opacity-0">
-      <div v-if="isMenuOpen"
-        class="absolute bottom-0 left-0 w-full z-50 bg-white/95 dark:bg-gray-900/95 backdrop-blur shadow-sm pb-[env(safe-area-inset-bottom)]"
-        @click.stop>
-        <div class="px-2 py-2">
+    <transition
+      enter-active-class="transition duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      enter-from-class="translate-y-full opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-180 ease-in"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="translate-y-full opacity-0"
+    >
+      <div
+        v-if="isMenuOpen"
+        class="absolute bottom-0 left-0 w-full z-50 bg-card/95 backdrop-blur-md shadow-xs border-t border-border pb-[env(safe-area-inset-bottom)]"
+        @click.stop
+      >
+        <div class="px-2 py-2.5">
           <div class="flex items-center gap-1">
             <!-- Prev Chapter Button -->
-            <button
-              class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-200 dark:active:bg-gray-700 active:scale-95 transition-all shrink-0"
-              :class="{ 'opacity-30 cursor-not-allowed': !readerStore.hasPreviousChapter }"
-              :disabled="!readerStore.hasPreviousChapter" @click="prevChapter">
-              <ChevronDoubleLeftIcon class="w-4 h-4 text-gray-600 dark:text-gray-300" />
-            </button>
+            <Button
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8 shrink-0"
+              :disabled="!readerStore.hasPreviousChapter"
+              @click="prevChapter"
+            >
+              <ChevronDoubleLeftIcon class="w-4 h-4 text-muted-foreground" />
+            </Button>
 
             <!-- Prev Page Button -->
-            <button
-              class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-200 dark:active:bg-gray-700 active:scale-95 transition-all shrink-0"
-              @click="prevPage">
-              <ChevronLeftIcon class="w-4 h-4 text-gray-600 dark:text-gray-300" />
-            </button>
+            <Button variant="ghost" size="icon" class="h-8 w-8 shrink-0" @click="prevPage">
+              <ChevronLeftIcon class="w-4 h-4 text-muted-foreground" />
+            </Button>
 
-            <span class="text-xs text-gray-500 font-medium tabular-nums min-w-[1.5rem] text-right">{{ currentPage + 1
+            <span class="text-xs text-muted-foreground font-medium tabular-nums min-w-[1.5rem] text-right">
+              {{ currentPage + 1 }}
+            </span>
+
+            <Slider
+              v-model="currentPage"
+              :min="0"
+              :max="Math.max(0, totalPages - 1)"
+              :step="1"
+              class="flex-1 mx-2"
+              @pointerdown="isSliderDragging = true"
+              @pointerup="isSliderDragging = false"
+              @value-commit="isSliderDragging = false"
+            />
+
+            <span class="text-xs text-muted-foreground font-medium tabular-nums min-w-[1.5rem]">{{
+              totalPages
             }}</span>
 
-            <input v-model.number="currentPage" type="range" min="0" :max="totalPages - 1" step="1" dir="ltr"
-              class="flex-1 h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer mx-2 accent-blue-600 dark:bg-gray-700 focus:outline-none"
-              @mousedown="isDragging = true" @touchstart="isDragging = true" @mouseup="isDragging = false"
-              @touchend="isDragging = false">
-
-            <span class="text-xs text-gray-500 font-medium tabular-nums min-w-[1.5rem]">{{ totalPages }}</span>
-
             <!-- Next Page Button -->
-            <button
-              class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-200 dark:active:bg-gray-700 active:scale-95 transition-all shrink-0"
-              @click="nextPage">
-              <ChevronRightIcon class="w-4 h-4 text-gray-600 dark:text-gray-300" />
-            </button>
+            <Button variant="ghost" size="icon" class="h-8 w-8 shrink-0" @click="nextPage">
+              <ChevronRightIcon class="w-4 h-4 text-muted-foreground" />
+            </Button>
 
             <!-- Next Chapter Button -->
-            <button
-              class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-200 dark:active:bg-gray-700 active:scale-95 transition-all shrink-0"
-              :class="{ 'opacity-30 cursor-not-allowed': !readerStore.hasNextChapter }"
-              :disabled="!readerStore.hasNextChapter" @click="nextChapter">
-              <ChevronDoubleRightIcon class="w-4 h-4 text-gray-600 dark:text-gray-300" />
-            </button>
+            <Button
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8 shrink-0"
+              :disabled="!readerStore.hasNextChapter"
+              @click="nextChapter"
+            >
+              <ChevronDoubleRightIcon class="w-4 h-4 text-muted-foreground" />
+            </Button>
           </div>
         </div>
       </div>
     </transition>
 
     <!-- Content Area: Paging Mode -->
-    <!-- Important: overflow-hidden on container, content moves via transform -->
     <div class="absolute inset-0 z-0 overflow-hidden">
-      <div ref="contentRef" class="column-content h-screen w-screen [column-width:90vw] [column-fill:auto]"
-        :style="contentTextStyle">
+      <div
+        ref="contentRef"
+        class="column-content h-full w-screen [column-width:90vw] [column-fill:auto]"
+        :style="contentTextStyle"
+      >
         <div v-if="readerStore.loading" class="h-full w-full flex items-center justify-center">
           <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-current opacity-50" />
         </div>
         <template v-else>
-          <!-- Title -->
           <h1 class="text-2xl font-bold mb-8 mt-4">
             {{ readerStore.currentChapter?.title }}
           </h1>
-          <!-- Paragraphs -->
-          <p v-for="(para, i) in paragraphs" :key="i" class="reader-paragraph" :style="{ marginBottom: `${margin}px` }">
+          <p
+            v-for="(para, i) in paragraphs"
+            :key="i"
+            class="reader-paragraph"
+            :style="{ marginBottom: `${margin}px` }"
+          >
             {{ para }}
           </p>
         </template>
       </div>
     </div>
 
-    <!-- Drawers using Headless UI Dialog -->
+    <!-- Brightness Dimming Overlay (GPU friendly) -->
+    <div
+      v-if="brightnessOverlayOpacity > 0"
+      class="pointer-events-none fixed inset-0 z-[60] bg-black transition-opacity duration-150"
+      :style="{ opacity: brightnessOverlayOpacity }"
+    />
 
-    <!-- TOC Drawer -->
-    <TransitionRoot as="template" :show="showTOC">
-      <Dialog as="div" class="relative z-50" @close="showTOC = false">
-        <TransitionChild as="template" enter="ease-out duration-300" enter-from="opacity-0" enter-to="opacity-100"
-          leave="ease-in duration-200" leave-from="opacity-100" leave-to="opacity-0">
-          <div class="fixed inset-0 bg-black/50 transition-opacity" />
-        </TransitionChild>
+    <!-- TOC BottomSheet -->
+    <BottomSheet
+      :show="showTOC"
+      title="目录"
+      :subtitle="`${readerStore.chapters.length} 章节`"
+      max-height-class="max-h-[85vh]"
+      @close="showTOC = false"
+    >
+      <template #header-actions>
+        <button
+          class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:scale-95 transition-all text-gray-500 dark:text-gray-400"
+          title="回到顶部"
+          @click="tocRef?.scrollToTop()"
+        >
+          <ChevronDoubleUpIcon class="w-4 h-4" />
+        </button>
+        <button
+          class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 active:scale-95 transition-all text-gray-500 dark:text-gray-400"
+          title="跳到底部"
+          @click="tocRef?.scrollToBottom()"
+        >
+          <ChevronDoubleDownIcon class="w-4 h-4" />
+        </button>
+      </template>
 
-        <div class="fixed inset-0 overflow-hidden z-10">
-          <div class="absolute inset-0 overflow-hidden">
-            <div class="pointer-events-none fixed inset-x-0 bottom-0 flex max-h-[85vh]">
-              <TransitionChild as="template" enter="transform transition ease-in-out duration-300"
-                enter-from="translate-y-full" enter-to="translate-y-0"
-                leave="transform transition ease-in-out duration-300" leave-from="translate-y-0"
-                leave-to="translate-y-full">
-                <DialogPanel
-                  class="pointer-events-auto w-full bg-white dark:bg-gray-900 rounded-t-xl shadow-xl flex flex-col">
-                  <ReaderTOC :chapters="readerStore.chapters" :current-chapter-index="readerStore.currentChapterIndex"
-                    :has-book="!!readerStore.currentBook"
-                    @jump-to-chapter="(i) => { loadChapter(i); showTOC = false }" />
-                </DialogPanel>
-              </TransitionChild>
-            </div>
-          </div>
-        </div>
-      </Dialog>
-    </TransitionRoot>
+      <ReaderTOC
+        ref="tocRef"
+        :chapters="readerStore.chapters"
+        :current-chapter-index="readerStore.currentChapterIndex"
+        :has-book="!!readerStore.currentBook"
+        :cached-indices="readerStore.cachedChapterIndices"
+        :is-offline="isOffline"
+        @jump-to-chapter="
+          (i) => {
+            loadChapter(i)
+            showTOC = false
+          }
+        "
+      />
+    </BottomSheet>
 
-    <!-- Settings Drawer -->
-    <TransitionRoot as="template" :show="showSettings">
-      <Dialog as="div" class="relative z-50" @close="showSettings = false">
-        <TransitionChild as="template" enter="ease-out duration-300" enter-from="opacity-0" enter-to="opacity-100"
-          leave="ease-in duration-200" leave-from="opacity-100" leave-to="opacity-0">
-          <div class="fixed inset-0 bg-black/25 transition-opacity" />
-        </TransitionChild>
+    <!-- Settings BottomSheet -->
+    <BottomSheet
+      :show="showSettings"
+      title="阅读设置"
+      max-height-class="max-h-[78vh]"
+      @close="showSettings = false"
+    >
+      <template #header-actions>
+        <button
+          type="button"
+          class="text-xs font-medium text-gray-500 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 px-2 py-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+          @click="resetConfig"
+        >
+          恢复默认
+        </button>
+      </template>
 
-        <div class="fixed inset-0 overflow-hidden z-10">
-          <div class="absolute inset-0 overflow-hidden">
-            <div class="pointer-events-none fixed inset-x-0 bottom-0 flex max-h-[75vh]">
-              <TransitionChild as="template" enter="transform transition ease-in-out duration-300"
-                enter-from="translate-y-full" enter-to="translate-y-0"
-                leave="transform transition ease-in-out duration-300" leave-from="translate-y-0"
-                leave-to="translate-y-full">
-                <DialogPanel class="pointer-events-auto w-full bg-white dark:bg-gray-800 rounded-t-xl shadow-xl">
-                  <ReaderSettings />
-                </DialogPanel>
-              </TransitionChild>
-            </div>
-          </div>
-        </div>
-      </Dialog>
-    </TransitionRoot>
+      <ReaderSettings />
+    </BottomSheet>
   </div>
 </template>
 
@@ -459,19 +750,9 @@ watch([fontSize, lineHeight, paddingX, paddingY, margin], updateMetrics)
 .reader-paragraph {
   text-indent: 2em;
   text-align: justify;
-  /* Allow breaking */
   break-inside: auto;
-  /* Handle long words */
+  orphans: 1;
+  widows: 1;
   overflow-wrap: break-word;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
 }
 </style>
