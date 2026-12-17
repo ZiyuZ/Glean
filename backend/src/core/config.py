@@ -1,4 +1,5 @@
 import secrets
+import tomllib
 from importlib import metadata
 from pathlib import Path
 
@@ -23,7 +24,17 @@ def _get_project_root() -> Path:
 
 def _get_version() -> str:
     """获取项目版本"""
-    return metadata.version('glean')
+    try:
+        return metadata.version('glean')
+    except metadata.PackageNotFoundError:
+        pyproject_path = Path(__file__).resolve().parent.parent.parent / 'pyproject.toml'
+        if pyproject_path.exists():
+            with pyproject_path.open('rb') as f:
+                data = tomllib.load(f)
+            version = data.get('project', {}).get('version')
+            if isinstance(version, str):
+                return version
+        return 'dev'
 
 
 def _get_database_model_version() -> str:

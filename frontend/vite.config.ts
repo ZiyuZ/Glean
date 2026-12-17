@@ -46,6 +46,20 @@ export default defineConfig({
       skipWaiting: true,
       runtimeCaching: [
         {
+          urlPattern: /^https:\/\/(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net\/npm\/lxgw-wenkai-screen-webfont).*/,
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'reader-webfonts-cache',
+            expiration: {
+              maxEntries: 200,
+              maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+            },
+            cacheableResponse: {
+              statuses: [0, 200],
+            },
+          },
+        },
+        {
           urlPattern: /^https?:\/\/.*\/api\/books\/\d+\/chapters\/\d+(\?.*)?$/,
           handler: 'CacheFirst',
           options: {
@@ -72,7 +86,7 @@ export default defineConfig({
   })],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   server: {

@@ -5,8 +5,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 sys.path.append(str(Path(__file__).parent.parent / 'src'))
 
-from core.models import Chapter  # ty: ignore[unresolved-import]
-from services.book_service import create_or_update_book  # ty: ignore[unresolved-import]
+from core.models import Chapter
+from services.book_service import create_or_update_book
 
 
 def test_create_or_update_book_persists_chapter_body(tmp_path: Path):

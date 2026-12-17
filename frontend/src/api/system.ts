@@ -13,13 +13,19 @@ export async function checkAuthStatus(): Promise<AuthStatusResponse> {
 }
 
 export async function login(password: string): Promise<LoginResponse> {
-  return apiClient.post('system/login', { json: { password } }).json<LoginResponse>()
+  return apiClient
+    .post('system/login', {
+      json: { password },
+    })
+    .json<LoginResponse>()
 }
 
 export async function checkSystemHealth(): Promise<HealthResponse> {
-  return apiClient.get(`system/health?t=${Date.now()}`, {
-    cache: 'no-store',
-    timeout: 1500,
-    retry: { limit: 0 },
-  }).json<HealthResponse>()
+  return apiClient
+    .get(`system/health?t=${Date.now()}`, {
+      cache: 'no-store',
+      timeout: 1500,
+      retry: { limit: 0 },
+    })
+    .json<HealthResponse>()
 }

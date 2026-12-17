@@ -6,10 +6,10 @@ default:
 
 # --- 后端命令 (FastAPI + UV) ---
 
-# 使用 ruff 自动修复代码格式
+# 使用 ruff 和 ty 检查后端代码格式、lint 与类型
 [group('backend')]
 lint-be:
-    cd backend && uv tool run ruff format && uv tool run ruff check --fix
+    cd backend && uv tool run ruff format && uv tool run ruff check --fix && uv tool run ty check
 
 # 启动开发服务器 (带热重载)
 [group('backend')]
@@ -28,10 +28,10 @@ install-be:
 
 # --- 前端命令 (Bun + Vite) ---
 
-# 使用 eslint 自动修复代码格式
+# 使用 oxfmt 和 oxlint 格式化并检查前端代码
 [group('frontend')]
 lint-fe:
-    cd frontend && bun run lint
+    cd frontend && bun run format && bun run lint
 
 # 启动前端开发环境
 [group('frontend')]

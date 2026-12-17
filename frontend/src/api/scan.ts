@@ -2,11 +2,7 @@
  * 扫描相关 API
  */
 
-import type {
-  ScanResponse,
-  ScanStatusResponse,
-  StopScanResponse,
-} from '../types/api'
+import type { ScanResponse, ScanStatusResponse, StopScanResponse } from '../types/api'
 import { apiClient } from './client'
 
 /**

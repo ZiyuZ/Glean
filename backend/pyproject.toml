@@ -17,32 +17,13 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest>=9.0.2"]
 
-[tool.basedpyright]
-include = ["src/**/*.py"]
-exclude = [
-  "**/node_modules",
-  "**/__pycache__",
-  "src/experimental",
-  "src/typestubs",
-]
-ignore = [".venv/", "typings/", "archive/"]
-defineConstant = { DEBUG = true }
-stubPath = "typings/"
+[tool.ty.environment]
+python-version = "3.14"
+root = ["./src"]
 
-reportCallIssue = false
-reportExplicitAny = false
-reportAny = false
-reportUnknownMemberType = false
-reportUnknownLambdaType = false
-reportUnusedCallResult = false
-reportArgumentType = false
-reportUnnecessaryIsInstance = false
-reportCallInDefaultInitializer = false
-reportUnknownVariableType = false
-reportMissingTypeStubs = false
-reportUnknownArgumentType = false
-reportPrivateImportUsage = false
-reportUnusedImport = false
+[tool.ty.src]
+include = ["src", "tests"]
+exclude = [".venv", "**/__pycache__"]
 
 [tool.ruff]
 src = ["src", "app.py"]

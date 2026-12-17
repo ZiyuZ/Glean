@@ -5,7 +5,7 @@ import pytest
 
 sys.path.append(str(Path(__file__).parent.parent / 'src'))
 
-from services.parser import parse_book  # ty: ignore[unresolved-import]
+from services.parser import parse_book
 
 
 def _write_book(tmp_path: Path, name: str, content: str) -> Path:

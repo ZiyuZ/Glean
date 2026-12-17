@@ -1,9 +1,9 @@
 # ============================================
 # Stage 1: 构建前端
 # ============================================
-# (locked at 2026-01-07)
+# (locked at 2026-12-18)
 # FROM oven/bun:1 AS frontend-builder
-FROM oven/bun@sha256:8956c7667fa17beb6e3c664115e66bdacfe502da5d99603626e74c197bdef160 AS frontend-builder
+FROM oven/bun@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS frontend-builder
 
 
 WORKDIR /app
@@ -23,8 +23,9 @@ RUN bun run build
 # ============================================
 # Stage 2: 运行后端（包含前端静态文件）
 # ============================================
+# (locked at 2026-12-18)
 # FROM ghcr.io/astral-sh/uv:python3.14-alpine AS runtime
-FROM ghcr.io/astral-sh/uv:python3.14-alpine@sha256:be28b44a377567c053ab1817da02ba6721264a9e3880ec8fe197180ae8b19f41 AS runtime
+FROM ghcr.io/astral-sh/uv:python3.14-alpine@sha256:cab54a0cebc90093b3b67c42a78b95f5ac1cc66432f1be96a59ae749029d6463 AS runtime
 
 WORKDIR /app
 

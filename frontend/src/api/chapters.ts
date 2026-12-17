@@ -17,9 +17,6 @@ export async function listChapters(bookId: number): Promise<Chapter[]> {
  *
  * 注意：返回的是纯文本，不是 JSON
  */
-export async function getChapterContent(
-  bookId: number,
-  chapterIndex: number,
-): Promise<string> {
+export async function getChapterContent(bookId: number, chapterIndex: number): Promise<string> {
   return apiClient.get(`books/${bookId}/chapters/${chapterIndex}`).text()
 }
