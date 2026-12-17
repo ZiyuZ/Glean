@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Toaster } from 'vue-sonner'
 import BottomNav from '@/components/layout/BottomNav.vue'
+import PWABadge from '@/components/layout/PWABadge.vue'
 import ServiceUnavailableOverlay from '@/components/layout/ServiceUnavailableOverlay.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import Button from '@/components/ui/Button.vue'
@@ -186,6 +187,7 @@ onUnmounted(() => {
       </router-view>
     </div>
     <BottomNav v-if="showNav" class="flex-shrink-0" />
+    <PWABadge />
     <ServiceUnavailableOverlay
       v-if="systemStore.showUnavailableOverlay"
       :checking="systemStore.isHealthChecking"

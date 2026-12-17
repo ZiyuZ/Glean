@@ -16,7 +16,7 @@ export default defineConfig({
     'import.meta.env.VITE_BUILD_VERSION': JSON.stringify(buildVersion),
   },
   plugins: [vue(), VitePWA({
-    registerType: 'autoUpdate',
+    registerType: 'prompt',
     injectRegister: 'auto',
 
     pwaAssets: {
@@ -43,7 +43,6 @@ export default defineConfig({
     workbox: {
       cleanupOutdatedCaches: true,
       clientsClaim: true,
-      skipWaiting: true,
       runtimeCaching: [
         {
           urlPattern: /^https:\/\/(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net\/npm\/lxgw-wenkai-screen-webfont).*/,
